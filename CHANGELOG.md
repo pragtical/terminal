@@ -1,3 +1,7 @@
+# 2.3
+
+* Reduce scrolling delays in btop and other full-screen applications on Linux and macOS by briefly retrying reads during incomplete synchronized repaints.
+
 # 2.2
 
 * Reduce stalls in btop and other full-screen applications on macOS by increasing the PTY output queue capacity.
