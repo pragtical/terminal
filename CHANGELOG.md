@@ -1,3 +1,8 @@
+# 2.2
+
+* Reduce stalls in btop and other full-screen applications on macOS by increasing the PTY output queue capacity.
+* Start supported macOS shells in login mode so tabs and drawers pick up your PATH when Pragtical opens from Finder.
+
 # 2.1
 
 * Speed up TUI redraws by batching borders, text and backgrounds.
