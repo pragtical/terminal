@@ -382,6 +382,23 @@ local function poll_interval()
   return 1 / math.min(1000, math.max(60, config.fps))
 end
 
+-- Finder supplies a minimal PATH. Only pass -l to shells that use it for
+-- login mode. In particular, tcsh requires it to be the only argument.
+local login_shells = {
+  bash = true, csh = true, dash = true, ksh = true, sh = true, tcsh = true, zsh = true,
+  ash = true, fish = true, ksh93 = true, mksh = true, nu = true, oksh = true,
+  pdksh = true, posh = true, pwsh = true, rc = true, xonsh = true, yash = true,
+}
+
+function TerminalView:get_shell_arguments()
+  local options = self.options
+  if PLATFORM == "Mac OS X" and login_shells[common.basename(options.shell)]
+      and #options.arguments == 0 and not options.environment.PATH then
+    return { "-l" }
+  end
+  return options.arguments
+end
+
 function TerminalView:spawn()
   if self.agent_command then
     local function on_exit(status)
@@ -404,7 +421,7 @@ function TerminalView:spawn()
     end
     return
   end
-  local ok, child = core.try(new_process, self, self.options.shell, self.options.arguments,
+  local ok, child = core.try(new_process, self, self.options.shell, self:get_shell_arguments(),
     { cwd = core.root_project().path })
   if not ok then
     self:close()

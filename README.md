@@ -26,6 +26,18 @@ Windows uses `%COMSPEC%` by default, falling back to `C:\Windows\System32\cmd.ex
 Linux and macOS use `$SHELL`, falling back to `sh`. Set `config.plugins.terminal.shell`
 to choose a different shell.
 
+On macOS, regular tabs and drawers start recognized shells with `-l` so they
+load their own login profiles when Pragtical opens from Finder. This applies
+to both `$SHELL` and the shell you select in Terminal settings.
+
+* macOS ships with bash, csh, dash, ksh, sh, tcsh and zsh.
+* The plugin also recognizes ash, fish, ksh93, mksh, nu (Nushell), oksh,
+  pdksh, posh, pwsh (PowerShell), rc, xonsh and yash.
+
+The plugin leaves agents, tasks, other executables, custom shell arguments
+and explicit PATH overrides alone. For an unlisted shell that supports login
+mode, set `config.plugins.terminal.arguments = { "-l" }`.
+
 ### Usage
 
 `Alt+T` shows or hides the terminal drawer. `Alt+Shift+T` opens or focuses it.

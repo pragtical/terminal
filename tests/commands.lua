@@ -48,6 +48,31 @@ test.describe("terminal session commands", function()
     core.set_active_view(ctx.active)
   end)
 
+  test.test("uses login mode only for recognized interactive shells on macOS", function()
+    local expected = PLATFORM == "Mac OS X" and {"-l"} or {}
+    for _, name in ipairs {
+      "bash", "csh", "dash", "ksh", "sh", "tcsh", "zsh", "ash", "fish", "ksh93",
+      "mksh", "nu", "oksh", "pdksh", "posh", "pwsh", "rc", "xonsh", "yash"
+    } do
+      test.same(plugin.class({shell = "/opt/local/bin/" .. name}):get_shell_arguments(), expected)
+    end
+    test.same(plugin.class({shell = "fish"}):get_shell_arguments(), expected)
+    test.same(plugin.class({shell = "/usr/local/bin/mysh"}):get_shell_arguments(), {})
+    local shell = "/bin/zsh"
+    config.plugins.terminal.shell = shell
+    local view = plugin.class()
+    test.same(view:get_shell_arguments(), expected)
+    test.same(plugin.class({arguments = {"-i"}}):get_shell_arguments(), {"-i"})
+    test.same(plugin.class({environment = {PATH = "/bin"}}):get_shell_arguments(), {})
+    test.same(plugin.class({shell = "DUMMY"}):get_shell_arguments(), {})
+    local argv
+    view.agent_command = "echo ok"
+    function view:start_task(args) argv = args end
+    view:spawn()
+    test.same(argv, {shell, "-i", "-c", "echo ok"})
+    test.same(config.plugins.terminal.arguments, {})
+  end)
+
   test.test("reset restores both buffers, parser and input modes", function(ctx)
     local view = plugin.class({shell="DUMMY"})
     table.insert(ctx.views, view)
