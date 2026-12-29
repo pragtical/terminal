@@ -51,8 +51,14 @@
 #endif
 
 #define LIBTERMINAL_BACKBUFFER_PAGE_LINES 200
-#define LIBTERMINAL_CHUNK_SIZE 4096
-#define LIBTERMINAL_MAX_CHUNKS_PROCESSED 10
+#define LIBTERMINAL_SEQUENCE_SIZE 4096
+// Drain a full TUI repaint without letting continuous output monopolize the editor.
+#ifdef _WIN32
+  #define LIBTERMINAL_CHUNK_SIZE (64 * 1024)
+#else
+  #define LIBTERMINAL_CHUNK_SIZE 4096
+#endif
+#define LIBTERMINAL_MAX_CHUNKS_PROCESSED 32
 #define LIBTERMINAL_MAX_LINE_WIDTH 1024
 #define LIBTERMINAL_NAME_MAX 256
 #define LIBTERMINAL_DEFAULT_TAB_SIZE 8
@@ -224,7 +230,7 @@ typedef struct {
   int reporting_focus;                               // Enables/disbles reporting focus.
   char name[LIBTERMINAL_NAME_MAX];                   // Window name, set with OS command.
   int child_exited, exit_code, exit_signal, output_eof;
-  char buffered_sequence[LIBTERMINAL_CHUNK_SIZE];
+  char buffered_sequence[LIBTERMINAL_SEQUENCE_SIZE];
   int sequence_length, sequence_discard, string_escape;
   unsigned utf8_value, utf8_min;
   int utf8_remaining;
@@ -236,7 +242,7 @@ typedef struct {
     HPCON hpcon;
     HANDLE topty;
     HANDLE frompty;
-    char nonblocking_buffer[LIBTERMINAL_CHUNK_SIZE];   // Oh my god, I hate windows so much.
+    char nonblocking_buffer[LIBTERMINAL_CHUNK_SIZE];
     int nonblocking_buffer_length;
     HANDLE nonblocking_buffer_mutex;
     HANDLE nonblocking_thread;
@@ -1345,6 +1351,7 @@ static int terminal_output(terminal_t* terminal, const char* str, int len) {
           memcpy(&terminal->nonblocking_buffer[terminal->nonblocking_buffer_length], chunk_buffer, bytes_read);
           terminal->nonblocking_buffer_length += bytes_read;
           ReleaseMutex(terminal->nonblocking_buffer_mutex);
+          continue;
         }
       }
       Sleep(1);
@@ -1370,8 +1377,7 @@ static int terminal_update(terminal_t* terminal, void (*callback)(char*, int, vo
     }
     return len > 0;
   #else
-    int chunks_processed = 0;
-    do {
+    for (int i = 0; i < LIBTERMINAL_MAX_CHUNKS_PROCESSED; ++i) {
       len = read(terminal->master, chunk, sizeof(chunk));
       if (len == -1 && (errno == EAGAIN || errno == EWOULDBLOCK))
         return at_least_one;
@@ -1384,9 +1390,9 @@ static int terminal_update(terminal_t* terminal, void (*callback)(char*, int, vo
       if (callback)
         callback(chunk, len, data);
       at_least_one = 1;
-    } while (len > 0 && chunks_processed++ < LIBTERMINAL_MAX_CHUNKS_PROCESSED);
+    }
+    return at_least_one;
   #endif
-  return -1;
 }
 
 #ifndef _WIN32

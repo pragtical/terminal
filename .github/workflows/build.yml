@@ -1,115 +1,131 @@
 name: CI
-on: { push: { branches: [master] } }
-permissions: write-all
+on:
+  push:
+    branches: [master]
+  workflow_dispatch:
+
+permissions:
+  contents: read
 
 jobs:
   version:
-    runs-on: ubuntu-latest
+    runs-on: ubuntu-24.04
     outputs:
-      version: ${{ steps.setup_release.outputs.version }}
+      version: ${{ steps.version.outputs.version }}
     steps:
-      - name: Checkout Code
-        uses: actions/checkout@v7
+      - uses: actions/checkout@v7
         with: { fetch-depth: 0 }
-      - name: Setup Release
-        id: setup_release
-        env: { GITHUB_TOKEN: "${{ github.token }}" }
+      - name: Determine version
+        id: version
         run: |
-          export VERSION=`git describe --tags --match "v*" | tail -c +2`
-          echo "version=$VERSION" >> $GITHUB_OUTPUT
-          echo "Building terminal version $VERSION."
-          perl -pe 'last if $_ =~ m/^\s*#/ && $_ !~ m/#\s*$ENV{VERSION}/' < CHANGELOG.md | tail -n +2 > NOTES.md
-          if [[ `git tag --points-at HEAD | head -c 1` == "v" ]]; then
-            gh release delete -y v$VERSION || true; gh release create -t v$VERSION v$VERSION
-            gh release delete -y latest || true; gh release create -t latest latest
-          fi
-          gh release delete -y continuous || true; gh release create -p -t 'Continuous Release' continuous -F NOTES.md
+          version=$(git describe --tags --match 'v*' --always)
+          echo "version=${version#v}" >> "$GITHUB_OUTPUT"
 
   build_linux:
-    needs: [version]
-    permissions: write-all
-    runs-on: ubuntu-22.04
-    defaults: { run: { shell: bash } }
+    needs: version
+    strategy:
+      matrix:
+        include:
+          - arch: x86_64
+            runner: ubuntu-22.04
+          - arch: aarch64
+            runner: ubuntu-22.04-arm
+    runs-on: ${{ matrix.runner }}
     steps:
-      - name: Checkout Code
-        uses: actions/checkout@v7
-        with: { fetch-depth: 0, submodules: true }
-      - name: Install Cross Compiler
-        run: |
-          sudo apt-get install -y gcc-aarch64-linux-gnu
+      - uses: actions/checkout@v7
+        with: { submodules: true }
       - name: Build Linux
+        env:
+          VERSION: ${{ needs.version.outputs.version }}
+          ARCH: ${{ matrix.arch }}
         run: |
-          BIN=libterminal.x86_64-linux.so ./build.sh -O3 -DLIBTERMINAL_VERSION='"'${{ needs.version.outputs.version }}-x86_64-linux'"'
-          BIN=libterminal.aarch64-linux.so CC=aarch64-linux-gnu-gcc ./build.sh -O3 -DLIBTERMINAL_VERSION='"'${{ needs.version.outputs.version }}-aarch64-linux'"'
-      - name: Upload x86_64 Artifacts
-        uses: actions/upload-artifact@v7
-        with: { name: "Linux_x86_64", path: "libterminal.x86_64-linux.so" }
-      - name: Upload aarch64 Artifacts
-        uses: actions/upload-artifact@v7
-        with: { name: "Linux_aarch64", path: "libterminal.aarch64-linux.so" }
+          test "$(uname -m)" = "$ARCH"
+          BIN="libterminal.$ARCH-linux.so" ./build.sh -O3 -DLIBTERMINAL_VERSION="\"$VERSION-$ARCH-linux\""
+      - uses: actions/upload-artifact@v7
+        with:
+          name: Linux_${{ matrix.arch }}
+          path: libterminal.${{ matrix.arch }}-linux.so
+          if-no-files-found: error
 
   build_windows:
-    needs: [version]
-    permissions: write-all
-    runs-on: ubuntu-latest
-    defaults: { run: { shell: bash } }
+    needs: version
+    runs-on: ubuntu-24.04
     steps:
-      - name: Checkout Code
-        uses: actions/checkout@v7
-        with: { fetch-depth: 0, submodules: true }
+      - uses: actions/checkout@v7
+        with: { submodules: true }
+      - name: Install MinGW
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends gcc-mingw-w64-x86-64-win32
       - name: Build Windows
-        env: { GITHUB_TOKEN: "${{ github.token }}" }
-        run: sudo apt-get install -y --no-install-recommends gcc-mingw-w64-x86-64-win32 && BIN=libterminal.x86_64-windows.dll CC=x86_64-w64-mingw32-gcc ./build.sh -O3 -DLIBTERMINAL_VERSION='"'${{ needs.version.outputs.version }}-x86_64-windows'"'
-      - name: Upload Artifacts
-        uses: actions/upload-artifact@v7
-        with: { name: "Windows", path: "libterminal.x86_64-windows.dll" }
+        env:
+          VERSION: ${{ needs.version.outputs.version }}
+          CC: x86_64-w64-mingw32-gcc
+          BIN: libterminal.x86_64-windows.dll
+        run: ./build.sh -O3 -DLIBTERMINAL_VERSION="\"$VERSION-x86_64-windows\""
+      - uses: actions/upload-artifact@v7
+        with:
+          name: Windows
+          path: libterminal.x86_64-windows.dll
+          if-no-files-found: error
 
   build_macos:
-    needs: [version]
-    runs-on: macos-15-intel
-    env:
-      CC: clang
+    needs: version
+    runs-on: macos-15
     steps:
-      - name: Checkout Code
-        uses: actions/checkout@v7
-        with: { fetch-depth: 0, submodules: true }
-      - name: Build MacOS
-        env: { GITHUB_TOKEN: "${{ github.token }}" }
+      - uses: actions/checkout@v7
+        with: { submodules: true }
+      - name: Build and verify Intel and Apple Silicon libraries
+        env:
+          VERSION: ${{ needs.version.outputs.version }}
+          CC: clang
         run: |
-          ./build.sh clean
-          BIN=libterminal.x86_64-darwin.so MACOSX_DEPLOYMENT_TARGET=10.11 ./build.sh -O3 -DLIBTERMINAL_VERSION='"'${{ needs.version.outputs.version }}-x86_64-darwin'"'
-          BIN=libterminal.aarch64-darwin.so MACOSX_DEPLOYMENT_TARGET=11.0 CC=clang CFLAGS="-arch arm64" ./build.sh -O3 -DLIBTERMINAL_VERSION='"'${{ needs.version.outputs.version }}-aarch64-darwin'"'
-      - name: Upload x86_64 Artifacts
-        uses: actions/upload-artifact@v7
-        with: { name: "MacOS_x86_64", path: "libterminal.x86_64-darwin.so" }
-      - name: Upload aarch64 Artifacts
-        uses: actions/upload-artifact@v7
-        with: { name: "MacOS_aarch64", path: "libterminal.aarch64-darwin.so" }
-
+          BIN=libterminal.x86_64-darwin.so MACOSX_DEPLOYMENT_TARGET=10.11 \
+            ./build.sh -O3 -arch x86_64 -DLIBTERMINAL_VERSION="\"$VERSION-x86_64-darwin\""
+          BIN=libterminal.aarch64-darwin.so MACOSX_DEPLOYMENT_TARGET=11.0 \
+            ./build.sh -O3 -arch arm64 -DLIBTERMINAL_VERSION="\"$VERSION-aarch64-darwin\""
+          test "$(lipo -archs libterminal.x86_64-darwin.so | xargs)" = x86_64
+          test "$(lipo -archs libterminal.aarch64-darwin.so | xargs)" = arm64
+      - uses: actions/upload-artifact@v7
+        with:
+          name: MacOS_x86_64
+          path: libterminal.x86_64-darwin.so
+          if-no-files-found: error
+      - uses: actions/upload-artifact@v7
+        with:
+          name: MacOS_aarch64
+          path: libterminal.aarch64-darwin.so
+          if-no-files-found: error
 
   finalize:
+    if: github.event_name == 'push'
     needs: [version, build_macos, build_linux, build_windows]
-    runs-on: ubuntu-latest
+    runs-on: ubuntu-24.04
     environment: Release
+    permissions:
+      contents: write
     steps:
-    - name: Checkout Code
-      uses: actions/checkout@v7
-      with: { fetch-depth: 0 }
-    - name: Download Artifacts
-      uses: actions/download-artifact@v8
-      with: { path: "." }
-    - name: Perform Release
-      env:
-        GITHUB_TOKEN: "${{ github.token }}"
-      run: |
-        if [[ `git tag --points-at HEAD | head -c 1` == "v" ]]; then
-          gh release upload v${{ needs.version.outputs.version }} Linux_x86_64/*.so Linux_aarch64/*.so MacOS_x86_64/*.so MacOS_aarch64/*.so Windows/*.dll
-          gh release upload latest Linux_x86_64/*.so Linux_aarch64/*.so MacOS_x86_64/*.so MacOS_aarch64/*.so Windows/*.dll
-          git branch -f latest HEAD
-          git tag -f latest
-          git push -f origin refs/heads/latest
-          git push -f origin refs/tags/latest
-        fi
-        gh release upload continuous Linux_x86_64/*.so Linux_aarch64/*.so MacOS_x86_64/*.so MacOS_aarch64/*.so Windows/*.dll
-        git tag -f continuous
-        git push -f origin refs/tags/continuous
+      - uses: actions/checkout@v7
+        with: { fetch-depth: 0 }
+      - uses: actions/download-artifact@v8
+        with:
+          path: artifacts
+          merge-multiple: true
+      - name: Publish releases
+        env:
+          GH_TOKEN: ${{ github.token }}
+          VERSION: ${{ needs.version.outputs.version }}
+        run: |
+          assets=(artifacts/libterminal.{x86_64,aarch64}-{linux,darwin}.so artifacts/libterminal.x86_64-windows.dll)
+          for asset in "${assets[@]}"; do test -s "$asset"; done
+          if git tag --points-at HEAD --list 'v*' | grep -Fxq "v$VERSION"; then
+            gh release delete -y "v$VERSION" || true
+            gh release create "v$VERSION" --verify-tag -t "v$VERSION" "${assets[@]}"
+            gh release delete -y latest || true
+            git push -f origin HEAD:refs/heads/latest HEAD:refs/tags/latest
+            gh release create latest --verify-tag -t latest "${assets[@]}"
+          fi
+          perl -pe 'last if /^\s*#/ && !/^\s*#\s*\Q$ENV{VERSION}\E\s*$/' CHANGELOG.md | tail -n +2 > NOTES.md
+          gh release delete -y continuous || true
+          git push -f origin HEAD:refs/tags/continuous
+          gh release create continuous --verify-tag -p -t 'Continuous Release' -F NOTES.md "${assets[@]}"

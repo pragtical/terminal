@@ -377,6 +377,11 @@ local function agent_argv(options, text)
   return argv
 end
 
+-- Follow high-refresh displays without slowing down capability queries at low FPS.
+local function poll_interval()
+  return 1 / math.min(1000, math.max(60, config.fps))
+end
+
 function TerminalView:spawn()
   if self.agent_command then
     local function on_exit(status)
@@ -417,7 +422,7 @@ function TerminalView:spawn()
       if weak_table.self.size.y > 0 then
         core.redraw = weak_table.self:shift_selection_update() or core.redraw
         -- Interactive programs time out terminal capability and color queries.
-        coroutine.yield(1 / 60)
+        coroutine.yield(poll_interval())
       else
         if weak_table.self:shift_selection_update() then
           weak_table.self:update()
@@ -614,6 +619,11 @@ function TerminalView:sorted_selection()
 end
 
 
+local function same_color(a, b)
+  return a == b or (a[1] == b[1] and a[2] == b[2] and a[3] == b[3]
+    and (a[4] or 255) == (b[4] or 255))
+end
+
 -- Decode each native style once per theme. Apply faint after contrast adjustment.
 local function run_style(view, key)
   local cached = view.run_styles[key]
@@ -622,9 +632,7 @@ local function run_style(view, key)
   local bg, decorations = view:convert_color(bit.band(packed, 0xFFFFFFFF), "background")
   -- The view already painted the default background. Repainting it for an
   -- explicit RGB match can erase box-drawing strokes that cross cell edges.
-  local base = style.background
-  if bg ~= base and bg[1] == base[1] and bg[2] == base[2] and bg[3] == base[3]
-    and (bg[4] or 255) == (base[4] or 255) then bg = base end
+  if same_color(bg, style.background) then bg = style.background end
   local fg, flags = view:convert_color(bit.rshift(packed, 32), "foreground", view.bright_colors)
   if view.contrast_ratio > 0 then fg = ensureContrastRatio(bg, fg, view.contrast_ratio) end
   if bit.band(flags, 64) ~= 0 then
@@ -646,23 +654,54 @@ local function line_run(line, i)
   return text, cluster or text:ulen(), cluster
 end
 
+-- Omit spaces at the edges of text commands. Backgrounds and decorations
+-- still cover the full span, but padded lines no longer dirty the entire grid.
+local function draw_ascii(face, text, first, last, x, y, fg, width)
+  while first <= last and text:byte(first) == 32 do
+    first, x = first + 1, x + width
+  end
+  while first <= last and text:byte(last) == 32 do last = last - 1 end
+  if first <= last then
+    renderer.draw_text(face, text:sub(first, last), x, y, fg)
+  end
+end
+
 local function draw_glyphs(view, span, y)
   local face, text, x, fg = span.face, span.text, span.x, span.fg
-  if text:find("%S") then
-    if span.cluster or (view.integral_fonts[face] and not text:find("[\128-\255]")) then
-      renderer.draw_text(face, text, x, y, fg)
-    else
-      local gx = x
-      for glyph in text:gmatch("[^\128-\191][\128-\191]*") do
-        local shape = view.cell_shapes and #glyph > 1 and view.cell_shapes[glyph]
-        if shape then
+  if span.cluster then
+    renderer.draw_text(face, text, x, y, fg)
+  else
+    local integral, width = view.integral_fonts[face], view.cell_width
+    local gx, i = x, 1
+    while i <= #text do
+      local byte = text:byte(i)
+      if integral and byte < 128 then
+        -- A single border glyph must not split all neighboring ASCII into cells.
+        local stop = text:find("[\128-\255]", i) or #text + 1
+        draw_ascii(face, text, i, stop - 1, gx, y, fg, width)
+        gx, i = gx + (stop - i) * width, stop
+      else
+        -- The native screen contains validated UTF-8, one codepoint per cell here.
+        local len = byte < 0x80 and 1 or byte < 0xe0 and 2 or byte < 0xf0 and 3 or 4
+        local glyph = text:sub(i, i + len - 1)
+        local shape = view.cell_shapes and len > 1 and view.cell_shapes[glyph]
+        i = i + len
+        if shape and #shape == 1 and shape[1][3] == width then
+          -- Adjacent full-width strokes or blocks make one continuous rectangle.
+          local start = gx
+          while text:sub(i, i + len - 1) == glyph do
+            i, gx = i + len, gx + width
+          end
+          local rect = shape[1]
+          renderer.draw_rect(start, y + rect[2], gx - start + width, rect[4], fg)
+        elseif shape then
           for _, rect in ipairs(shape) do
             renderer.draw_rect(gx + rect[1], y + rect[2], rect[3], rect[4], fg)
           end
-        elseif glyph ~= " " then
+        elseif byte ~= 32 then
           renderer.draw_text(face, glyph, gx, y, fg)
         end
-        gx = gx + view.cell_width
+        gx = gx + width
       end
     end
   end
@@ -703,6 +742,7 @@ function TerminalView:draw()
   local max_spans = 0
   for row, line in ipairs(self.screen_rows) do
     local count = 0
+    local background, bg_x = style.background, origin
     local offset, first, last = 0, 0, 0
     local index = row - 1 - scrollback
     if selection and selection[2] <= index and index <= selection[4] then
@@ -734,10 +774,19 @@ function TerminalView:draw()
         spans[count] = span
         span.x, span.width = origin + col*self.cell_width, (edge-col)*self.cell_width
         span.face, span.text, span.cluster, span.style, span.fg = face, part, cluster, run, fg
-        if bg ~= style.background then renderer.draw_rect(span.x, y, span.width, self.cell_height, bg) end
+        -- Keep background commands stable when only the foreground runs move.
+        if not same_color(bg, background) then
+          if background ~= style.background then
+            renderer.draw_rect(bg_x, y, span.x - bg_x, self.cell_height, background)
+          end
+          background, bg_x = bg, span.x
+        end
         col = edge
       end
       offset = stop
+    end
+    if background ~= style.background then
+      renderer.draw_rect(bg_x, y, origin + offset*self.cell_width - bg_x, self.cell_height, background)
     end
     -- Paint the whole row's backgrounds before glyphs that overhang adjacent cells.
     for i = 1, count do draw_glyphs(self, spans[i], y) end
@@ -1015,7 +1064,7 @@ function TerminalView:start_task(argv, options)
         if options.on_exit then core.try(options.on_exit, signal and signal > 0 and 128 + signal or code) end
         break
       end
-      coroutine.yield(1 / 60)
+      coroutine.yield(poll_interval())
     end
   end)
 end

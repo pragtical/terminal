@@ -1,3 +1,9 @@
+# 2.1
+
+* Speed up TUI redraws by batching borders, text and backgrounds.
+* Read larger PTY bursts per poll and follow high-refresh displays. Windows no longer pauses after each successful read.
+* Reduce release binary sizes by stripping debug and local symbols in CI.
+
 # 2.0
 
 * Run commands in a new shell tab or the shared drawer, or launch a dedicated agent tab with a configurable exit policy.
