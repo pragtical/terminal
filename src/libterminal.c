@@ -1659,6 +1659,11 @@ static terminal_t* terminal_new(int columns, int lines, int scrollback_limit, co
       }
     #else
       struct termios term = {0};
+      #ifdef __APPLE__
+        // Darwin sizes the PTY output queue by baud rate. On Sequoia, B115200
+        // raised the limit from 200 bytes at B0 to 1024, reducing stalls during repaints.
+        cfsetspeed(&term, B115200);
+      #endif
       term.c_cc[VINTR] = 3;
       term.c_cc[VSTART] = '\x13';
       term.c_cc[VSTOP] = '\x11';

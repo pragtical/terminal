@@ -77,6 +77,16 @@ test.describe("terminal native module", function()
     test.type(terminal.new, "function")
   end)
 
+  test.test("starts macOS PTYs at a speed suitable for TUI repaints", function()
+    test.skip_if(PLATFORM ~= "Mac OS X", "requires macOS")
+    local terminal = require "plugins.terminal.libterminal"
+    local term = terminal.new(80, 24, 0, "xterm-256color", "/bin/stty", {"speed"}, {}, false)
+    local output = update_until(term, function(text) return text:find("%d") end)
+    term:close()
+    local speed = tonumber(output:match("%d+"))
+    test.ok(speed and speed >= 9600, "unexpected PTY speed: " .. output)
+  end)
+
   test.test("preserves a large PTY repaint across bounded reads", function()
     local sh = shell_path()
     test.skip_if(not sh, "requires a POSIX shell")
