@@ -109,6 +109,27 @@ test.describe("terminal native module", function()
     test.contains(text, "DONE")
   end)
 
+  test.test("resumes a synchronized PTY repaint after the writer pauses", function()
+    local sh = shell_path()
+    test.skip_if(not sh, "requires a POSIX shell")
+    local terminal = require "plugins.terminal.libterminal"
+    local repaint = string.rep("\27[0m", 2048) .. "DONE\27[?2026l"
+    local command = 'printf "\\033[?2026hREADY"; read reply; printf "%s" "' .. repaint .. '"'
+    local term = terminal.new(80, 24, 0, "xterm-256color", sh, {"-c", command}, {}, false)
+    local ready = update_until(term, function(text) return text:find("READY") end)
+    local _, pending = term:screen_state()
+    term:input("go\r")
+    local done = update_until(term, function(text)
+      return text:find("DONE") and not select(2, term:screen_state())
+    end)
+    local _, synchronized = term:screen_state()
+    term:close()
+    test.contains(ready, "READY")
+    test.ok(pending)
+    test.contains(done, "DONE")
+    test.not_ok(synchronized)
+  end)
+
   test.test("responds to cursor position reports with a complete CPR sequence", function()
     local sh = shell_path()
     test.skip_if(not sh, "requires /bin/sh or /usr/bin/sh")

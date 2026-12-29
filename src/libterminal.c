@@ -14,6 +14,7 @@
   #include <unistd.h>
   #include <fcntl.h>
   #include <sys/ioctl.h>
+  #include <sys/select.h>
   #include <sys/types.h>
   #include <sys/wait.h>
   #include <signal.h>
@@ -1377,10 +1378,24 @@ static int terminal_update(terminal_t* terminal, void (*callback)(char*, int, vo
     }
     return len > 0;
   #else
+    int waits_left = 6;
     for (int i = 0; i < LIBTERMINAL_MAX_CHUNKS_PROCESSED; ++i) {
       len = read(terminal->master, chunk, sizeof(chunk));
-      if (len == -1 && (errno == EAGAIN || errno == EWOULDBLOCK))
+      if (len == -1 && (errno == EAGAIN || errno == EWOULDBLOCK)) {
+        // A PTY can empty mid-repaint. Wait briefly for the end marker
+        // instead of deferring the whole synchronized frame to the next poll.
+        int fd = terminal->master;
+        if (at_least_one && terminal->synchronized && waits_left > 0 &&
+            i + 1 < LIBTERMINAL_MAX_CHUNKS_PROCESSED && fd >= 0 && fd < FD_SETSIZE) {
+          fd_set readable;
+          FD_ZERO(&readable);
+          FD_SET(fd, &readable);
+          struct timeval timeout = { .tv_usec = 100 };
+          --waits_left;
+          if (select(fd + 1, &readable, NULL, NULL, &timeout) > 0) continue;
+        }
         return at_least_one;
+      }
       if (len <= 0) {
         if (len < 0 && errno == EINTR) continue;
         terminal->output_eof = 1;
