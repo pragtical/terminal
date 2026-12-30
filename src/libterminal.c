@@ -12,6 +12,7 @@
   #include <wincon.h>
 #else
   #include <unistd.h>
+  #include <pwd.h>
   #include <fcntl.h>
   #include <sys/ioctl.h>
   #include <sys/select.h>
@@ -1980,6 +1981,19 @@ static int f_terminal_getenv(lua_State* L) {
   FreeEnvironmentStringsW(system_env);
   return 1;
 }
+#else
+static int f_terminal_is_executable(lua_State* L) {
+  const char* path = luaL_checkstring(L, 1);
+  lua_pushboolean(L, access(path, X_OK) == 0);
+  return 1;
+}
+
+static int f_terminal_login_shell(lua_State* L) {
+  struct passwd* user = getpwuid(getuid());
+  if (user && user->pw_shell) lua_pushstring(L, user->pw_shell);
+  else lua_pushnil(L);
+  return 1;
+}
 #endif
 
 
@@ -2252,6 +2266,9 @@ static const luaL_Reg terminal_api[] = {
   { "exited",              f_terminal_exited                 },
   #if _WIN32
   { "getenv",              f_terminal_getenv                 },
+  #else
+  { "is_executable",       f_terminal_is_executable          },
+  { "login_shell",         f_terminal_login_shell            },
   #endif
   { "cursor",              f_terminal_cursor                 },
   { "focused",             f_terminal_focused                },

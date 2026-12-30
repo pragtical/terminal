@@ -77,6 +77,24 @@ test.describe("terminal native module", function()
     test.type(terminal.new, "function")
   end)
 
+  test.test("recovers a missing inherited shell on Unix", function()
+    test.skip_if(PLATFORM == "Windows", "requires POSIX shell discovery")
+    local native = require "plugins.terminal.libterminal"
+    local resolve = require("plugins.terminal.shell").default
+    test.ok(native.is_executable("/bin/sh"))
+    test.ok(not native.is_executable("/path/to/uninstalled/brush"))
+    local login = native.login_shell()
+    local fallback = login and login:sub(1, 1) == "/" and executable(login)
+      and native.is_executable(login) and login or "/bin/sh"
+    test.equal(resolve(nil), fallback)
+    test.equal(resolve(""), fallback)
+    test.equal(resolve("/path/to/uninstalled/brush"), fallback)
+    test.equal(resolve("/bin"), fallback)
+    test.equal(resolve("/dev/null"), fallback)
+    test.equal(resolve("/bin/sh"), "/bin/sh")
+    test.equal(resolve("fish"), "fish")
+  end)
+
   test.test("starts macOS PTYs at a speed suitable for TUI repaints", function()
     test.skip_if(PLATFORM ~= "Mac OS X", "requires macOS")
     local terminal = require "plugins.terminal.libterminal"

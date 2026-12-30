@@ -12,15 +12,14 @@ local cellgraphics = require "plugins.terminal.cellgraphics"
 local keyboard = require "plugins.terminal.keyboard"
 local modifiers = require("core.modkeys-" .. (PLATFORM == "Mac OS X" and "macos" or "generic"))
 local palette = require "plugins.terminal.palette"
+local shell = require "plugins.terminal.shell"
 local terminal_native = require "plugins.terminal.libterminal"
 
 -- Several views can share a custom font. Apply each UI scale change to it once.
 local font_scales = setmetatable({}, { __mode = "k" })
 local windows = PLATFORM == "Windows"
-local default_shell = os.getenv(windows and "COMSPEC" or "SHELL")
-if not default_shell or default_shell == "" then
-  default_shell = windows and [[C:\Windows\System32\cmd.exe]] or "sh"
-end
+local inherited_shell = os.getenv(windows and "COMSPEC" or "SHELL")
+local default_shell = shell.default(inherited_shell)
 
 local default_config = {
   -- outputs a terminal.log file of all the output of your shell
@@ -343,6 +342,7 @@ end
 local function native_environment(options, overrides)
   local capabilities = { TERM = options.term, COLORTERM = "truecolor" }
   if PLATFORM ~= "Windows" then
+    if default_shell ~= inherited_shell then capabilities.SHELL = default_shell end
     return common.merge(common.merge(capabilities, options.environment), overrides)
   end
   local inherited, entries = {}, {}

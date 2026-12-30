@@ -23,8 +23,9 @@ A simple, and straightforward integrated terminal that presents itself as
 11. And more!
 
 Windows uses `%COMSPEC%` by default, falling back to `C:\Windows\System32\cmd.exe`.
-Linux and macOS use `$SHELL`, falling back to `sh`. Set `config.plugins.terminal.shell`
-to choose a different shell.
+Linux and macOS use `$SHELL`. If it is unset or points to a missing or
+non-executable file, Terminal tries your account's login shell, then `/bin/sh`.
+Set `config.plugins.terminal.shell` to choose a different shell.
 
 On macOS, regular tabs and drawers start recognized shells with `-l` so they
 load their own login profiles when Pragtical opens from Finder. This applies
