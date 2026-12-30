@@ -130,6 +130,37 @@ test.describe("terminal native module", function()
     test.not_ok(synchronized)
   end)
 
+  test.test("answers tmux identification and size queries without consuming Escape", function()
+    local sh = shell_path()
+    test.skip_if(not sh, "requires a POSIX shell")
+    local terminal = require "plugins.terminal.libterminal"
+    local da2 = "\27[>0;0;0c"
+    local version = "\27P>|Pragtical Terminal(" .. terminal.version .. ")\27\\"
+    local sizes = "\27[18t\27[14t"
+    local queries = "\27[>c\27[>q\27[>0c\27[>0q\27[>1c\27[>1q" .. sizes
+    local initial = da2 .. version .. da2 .. version .. "\27[8;24;80t\27[4;384;640t"
+    local resized = "\27[8;30;100t\27[4;600;900t"
+    -- Echo the replies verbatim. Wait for Escape before querying the resized grid.
+    local command = "stty raw -echo min 0 time 10; printf '%s' '" .. queries .. "'; "
+      .. "dd bs=1 count=" .. (#initial + 1) .. " 2>/dev/null; "
+      .. "printf '%s' '" .. sizes .. "'; dd bs=1 count=" .. #resized .. " 2>/dev/null"
+    local term = terminal.new(80, 24, 0, "xterm-256color", sh, {"-c", command}, {}, false, nil, 8, 16)
+    local bytes, sent = "", false
+    local deadline = system.get_time() + 5
+    repeat
+      local _, data = term:update(true)
+      if data then bytes = bytes .. data end
+      if not sent and #bytes >= #queries then
+        term:size(100, 30, 9, 20)
+        term:input("\27")
+        sent = true
+      end
+      coroutine.yield(0.001)
+    until term:exited(true) or system.get_time() > deadline
+    term:close()
+    test.equal(bytes, queries .. initial .. "\27" .. sizes .. resized)
+  end)
+
   test.test("responds to cursor position reports with a complete CPR sequence", function()
     local sh = shell_path()
     test.skip_if(not sh, "requires /bin/sh or /usr/bin/sh")

@@ -51,6 +51,10 @@
   static int max(int a, int b) { return a > b ? a : b; }
 #endif
 
+#ifndef LIBTERMINAL_VERSION
+  #define LIBTERMINAL_VERSION "unknown"
+#endif
+
 #define LIBTERMINAL_BACKBUFFER_PAGE_LINES 200
 #define LIBTERMINAL_SEQUENCE_SIZE 4096
 // Drain a full TUI repaint without letting continuous output monopolize the editor.
@@ -222,6 +226,7 @@ typedef struct {
   int scrollback_position;                           // Canonical amount of lines we've scrolled back.
   int scrollback_limit;                              // The amount of lines we'll hold in memory maximum.
   int columns, lines;
+  unsigned cell_width, cell_height;
   view_e current_view;
   view_t views[VIEW_MAX];                            // Normally just two buffers, normal, and alternate.
   paste_mode_e paste_mode;
@@ -809,6 +814,17 @@ static int terminal_escape_sequence(terminal_t* terminal, terminal_escape_type_e
       }
       return 0;
     }
+    // tmux extends its Escape timeout while terminal queries are pending.
+    if (seq[2] == '>' && terminal->mode == MODE_PTY) {
+      // Match the VT100 identity of our primary device attributes.
+      static const char da2[] = "\033[>0;0;0c";
+      static const char version[] = "\033P>|Pragtical Terminal(" LIBTERMINAL_VERSION ")\033\\";
+      if (!strcmp(seq + 3, "c") || !strcmp(seq + 3, "0c"))
+        terminal_input(terminal, da2, sizeof(da2) - 1);
+      else if (!strcmp(seq + 3, "q") || !strcmp(seq + 3, "0q"))
+        terminal_input(terminal, version, sizeof(version) - 1);
+      return 0;
+    }
     // Private protocols reuse standard final bytes (e.g. Kitty CSI > ... u).
     if (seq[2] >= '<' && seq[2] <= '?' &&
         !(seq[2] == '?' && (seq[seq_end] == 'h' || seq[seq_end] == 'l')))
@@ -912,6 +928,19 @@ static int terminal_escape_sequence(terminal_t* terminal, terminal_escape_type_e
       } break;
       case 's': {
         terminal_save_cursor(view);
+      } break;
+      case 't': {
+        // XTWINOPS reports the text area in pixels (14) or cells (18).
+        if (terminal->mode != MODE_PTY) break;
+        char reply[40];
+        int n;
+        if (!strcmp(seq + 2, "14t")) {
+          n = snprintf(reply, sizeof(reply), "\033[4;%u;%ut",
+            terminal->lines * terminal->cell_height, terminal->columns * terminal->cell_width);
+        } else if (!strcmp(seq + 2, "18t")) {
+          n = snprintf(reply, sizeof(reply), "\033[8;%d;%dt", terminal->lines, terminal->columns);
+        } else break;
+        terminal_input(terminal, reply, n);
       } break;
       case 'u': {
         terminal_restore_cursor(terminal, view);
@@ -1863,6 +1892,8 @@ static int f_terminal_new(lua_State* L) {
   const char* term_env = luaL_checkstring(L, 4);
   const char* path = luaL_checkstring(L, 5);
   const char* cwd = luaL_optstring(L, 9, NULL);
+  unsigned cell_width = luaL_optinteger(L, 10, 0);
+  unsigned cell_height = luaL_optinteger(L, 11, 0);
   size_t nargs = 0, envcount = 0;
   if (lua_istable(L, 6)) {
     for (;;) {
@@ -1921,6 +1952,8 @@ static int f_terminal_new(lua_State* L) {
   if (!terminal)
     return luaL_error(L, "error creating terminal: %s", terminal_get_last_error());
   terminal->debug = debug;
+  terminal->cell_width = cell_width;
+  terminal->cell_height = cell_height;
   lua_newtable(L);
   lua_pushlightuserdata(L, terminal);
   lua_setfield(L, -2, "__terminal");
@@ -2021,6 +2054,8 @@ static int f_terminal_size(lua_State* L) {
   terminal_t* terminal = lua_toterminal(L, 1);
   if (lua_gettop(L) > 1) {
     int x = luaL_checkinteger(L, 2), y = luaL_checkinteger(L, 3);
+    terminal->cell_width = luaL_optinteger(L, 4, terminal->cell_width);
+    terminal->cell_height = luaL_optinteger(L, 5, terminal->cell_height);
     terminal_resize(terminal, x, y);
   }
   lua_pushinteger(L, terminal->columns);
@@ -2230,10 +2265,6 @@ static const luaL_Reg terminal_api[] = {
   { NULL,                  NULL                              }
 };
 
-
-#ifndef LIBTERMINAL_VERSION
-  #define LIBTERMINAL_VERSION "unknown"
-#endif
 
 #ifndef LIBTERMINAL_STANDALONE
 int luaopen_pragtical_libterminal(lua_State* L, void* XL) {

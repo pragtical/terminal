@@ -357,7 +357,8 @@ end
 local function new_process(view, executable, arguments, options)
   local terminal = terminal_native.new(view.columns or 80, view.lines or 24,
     view.options.scrollback_limit, view.options.term, executable, arguments,
-    native_environment(view.options, options.environment), view.options.debug, options.cwd)
+    native_environment(view.options, options.environment), view.options.debug, options.cwd,
+    view.cell_width, view.cell_height)
   terminal:colors(pack_rgb(style.text), pack_rgb(style.background))
   return terminal
 end
@@ -531,7 +532,7 @@ function TerminalView:update()
     if not self.terminal then
       self:spawn()
     else
-      self.terminal:size(self.columns, self.lines)
+      self.terminal:size(self.columns, self.lines, self.cell_width, self.cell_height)
     end
   end
   if self.terminal then
