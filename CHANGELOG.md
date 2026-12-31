@@ -1,3 +1,8 @@
+# 2.4
+
+* Fix Escape delays in tmux by answering terminal identification and size queries.
+* On Linux and macOS, fall back to the account login shell or `/bin/sh` when `$SHELL` is unset or points to a missing or non-executable program.
+
 # 2.3
 
 * Reduce scrolling delays in btop and other full-screen applications on Linux and macOS by briefly retrying reads during incomplete synchronized repaints.

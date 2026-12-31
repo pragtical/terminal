@@ -3,7 +3,7 @@
     {
       "id" : "terminal",
       "description" : "An integrated terminal for pragtical.",
-      "version" : "2.3",
+      "version" : "2.4",
       "path" : "plugins/terminal",
       "files" : [
         {
